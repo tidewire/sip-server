@@ -6,9 +6,9 @@ SIP server based on Kamailio with PostgreSQL provisioning, rtpengine media relay
 
 | Service / container | Image | Repository | Description |
 |---|---|---|---|
-| `kamailio` | `ghcr.io/tidewire/kamailio` | [tidewire/kamailio](https://github.com/tidewire/kamailio) | Kamailio 6.1.4 built from source, configuration in `config/` |
+| `kamailio` | `ghcr.io/tidewire/kamailio` | [tidewire/kamailio](https://github.com/tidewire/kamailio) | Kamailio 6.1.6 built from source, configuration in `config/` |
 | `rtpengine` | `ghcr.io/tidewire/rtpengine` | [tidewire/rtpengine](https://github.com/tidewire/rtpengine) | rtpengine (sipwise) built from source, relays RTP of trunk calls |
-| `postgres` | `ghcr.io/tidewire/postgres` | [tidewire/postgres](https://github.com/tidewire/postgres) | PostgreSQL 17 with the schema in `init/` |
+| `postgres` | `ghcr.io/tidewire/postgres` | [tidewire/postgres](https://github.com/tidewire/postgres) | PostgreSQL 18 with the schema in `init/` |
 | `admin` | `ghcr.io/tidewire/admin` | [tidewire/admin](https://github.com/tidewire/admin) | web UI for the database and kamailio RPC |
 | `echo` | `ghcr.io/tidewire/echo` | [tidewire/echo](https://github.com/tidewire/echo) | sipp echo test, reached by dialling `*43` |
 | `media` | `ghcr.io/tidewire/media` | [tidewire/media](https://github.com/tidewire/media) | Asterisk: announcements and voicemail, only reachable by kamailio (SIP on 127.0.0.1:5080) |
@@ -44,6 +44,23 @@ services:
 ###### pin a version
 Set `IMAGE_TAG` in `.env`, e.g. `IMAGE_TAG=sha-1234567`. `IMAGE_REGISTRY` (default `ghcr.io/tidewire`) selects another registry or fork.
 
+###### upgrade PostgreSQL to a new major version
+A new major version cannot read the old data volume: dump the database, start on an empty volume, restore. The init scripts create the schema first, so dump with `--clean`, which drops and recreates every object.
+
+```sh
+docker compose exec -T postgres pg_dump -U kamailio -d kamailio --clean --if-exists > kamailio.sql
+docker compose down
+# keep the old data until the upgrade is checked
+docker volume create sip-server_pgdata-old
+docker run --rm -v sip-server_pgdata:/from -v sip-server_pgdata-old:/to alpine cp -a /from/. /to/
+docker volume rm sip-server_pgdata
+docker compose pull && docker compose up -d postgres
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U kamailio -d kamailio < kamailio.sql
+docker compose up -d
+```
+
+PostgreSQL 18 keeps its data in `/var/lib/postgresql/18/docker`, so the volume is mounted at `/var/lib/postgresql`.
+
 ###### build the images locally
 Clone the image repositories next to this one:
 
@@ -56,10 +73,10 @@ docker compose -f docker-compose.yml -f compose.build.yml up -d
 
 Apply a change of one image, e.g. `../kamailio/config/kamailio.cfg`: `docker compose -f docker-compose.yml -f compose.build.yml up -d --build kamailio`
 
-Versions can be overridden with build args, e.g. `--build-arg KAMAILIO_VERSION=6.1.4 kamailio` or `--build-arg RTPENGINE_VERSION=mr26.2.1.3 rtpengine`.
+Versions can be overridden with build args, e.g. `--build-arg KAMAILIO_VERSION=6.1.6 kamailio` or `--build-arg RTPENGINE_VERSION=mr26.3.1.8 rtpengine`.
 
 ## CI
-* every image repository builds its image on push and pull requests and runs a smoke test (kamailio config check, `rtpengine --version`, `asterisk -V`, ...). Pushes to `main` publish `ghcr.io/tidewire/<image>` with the tags `latest`, `sha-<commit>` and, for kamailio and rtpengine, the version from the Dockerfile (e.g. `6.1.4`, `mr26.2.1.3`). A git tag `v<version>` publishes `<version>`.
+* every image repository builds its image on push and pull requests and runs a smoke test (kamailio config check, `rtpengine --version`, `asterisk -V`, ...). Pushes to `main` publish `ghcr.io/tidewire/<image>` with the tags `latest`, `sha-<commit>` and, for kamailio and rtpengine, the version from the Dockerfile (e.g. `6.1.6`, `mr26.3.1.8`). A git tag `v<version>` publishes `<version>`.
 * this repository validates the compose files.
 
 ## Environment variables
