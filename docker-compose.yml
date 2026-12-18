@@ -2,8 +2,7 @@ name: sip-server
 
 services:
     rtpengine:
-        build: ./rtpengine
-        image: ${IMAGE_PREFIX:-sip-server}/rtpengine:${IMAGE_TAG:-latest}
+        image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/rtpengine:${IMAGE_TAG:-latest}
         container_name: rtpengine
         network_mode: "host"
         restart: unless-stopped
@@ -17,8 +16,7 @@ services:
             --port-min=49000 --port-max=49999
 
     echo:
-        build: ./echo
-        image: ${IMAGE_PREFIX:-sip-server}/echo:${IMAGE_TAG:-latest}
+        image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/echo:${IMAGE_TAG:-latest}
         container_name: echo
         network_mode: "host"
         restart: unless-stopped
@@ -26,8 +24,7 @@ services:
         command: sh -c "exec sipp -sf /etc/sipp/echo.xml -i 127.0.0.1 -p 5090 -mi ${PUBLIC_IP:-0.0.0.0} -mp 48000 -rtp_echo -nostdin -trace_err -error_file /tmp/echo_errors.log > /dev/null"
 
     media:
-        build: ./media
-        image: ${IMAGE_PREFIX:-sip-server}/media:${IMAGE_TAG:-latest}
+        image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/media:${IMAGE_TAG:-latest}
         container_name: media
         network_mode: "host"
         restart: unless-stopped
@@ -44,8 +41,7 @@ services:
             - DB_PASSWORD=${DB_PASSWORD:?set DB_PASSWORD in .env}
 
     postgres:
-        build: ./postgres
-        image: ${IMAGE_PREFIX:-sip-server}/postgres:${IMAGE_TAG:-latest}
+        image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/postgres:${IMAGE_TAG:-latest}
         container_name: postgres
         restart: unless-stopped
         ports:
@@ -65,12 +61,14 @@ services:
             retries: 10
 
     kamailio:
-        build: ./kamailio
-        image: ${IMAGE_PREFIX:-sip-server}/kamailio:${IMAGE_TAG:-latest}
+        image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/kamailio:${IMAGE_TAG:-latest}
         container_name: kamailio
         volumes:
             # RPC sockets, shared with the admin UI
             - kamailio-run:/var/run/kamailio
+            # optional: own TLS certificate (certificate + key, PEM), otherwise a
+            # self-signed one is generated on every start
+            # - ./certs/kamailio.pem:/usr/etc/kamailio/kamailio.pem:ro
         network_mode: "host"
         restart: unless-stopped
         depends_on:
@@ -85,8 +83,7 @@ services:
             - DBURL=postgres://kamailio:${DB_PASSWORD:?set DB_PASSWORD in .env}@127.0.0.1:5432/kamailio
 
     admin:
-        build: ./admin
-        image: ${IMAGE_PREFIX:-sip-server}/admin:${IMAGE_TAG:-latest}
+        image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/admin:${IMAGE_TAG:-latest}
         container_name: admin
         network_mode: "host"
         restart: unless-stopped

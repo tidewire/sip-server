@@ -1,35 +1,30 @@
 # sip-server
 
-[![build](https://github.com/mailsvb/kamailio-docker/actions/workflows/build.yml/badge.svg)](https://github.com/mailsvb/kamailio-docker/actions/workflows/build.yml)
+[![ci](https://github.com/tidewire/sip-server/actions/workflows/ci.yml/badge.svg)](https://github.com/tidewire/sip-server/actions/workflows/ci.yml)
 
-SIP server based on Kamailio with PostgreSQL provisioning, rtpengine media relay, an Asterisk media server for announcements and voicemail, an echo test service and a web admin UI. All images are built from this repository with `docker compose`.
+SIP server based on Kamailio with PostgreSQL provisioning, rtpengine media relay, an Asterisk media server for announcements and voicemail, an echo test service and a web admin UI. This repository holds the `docker compose` stack; every image has its own repository and is published to the GitHub Container Registry.
 
-| Service / container | Image | Directory | Description |
+| Service / container | Image | Repository | Description |
 |---|---|---|---|
-| `kamailio` | `sip-server/kamailio` | `kamailio/` | Kamailio 6.1.4 built from source, configuration in `kamailio/config/` |
-| `rtpengine` | `sip-server/rtpengine` | `rtpengine/` | rtpengine (sipwise) built from source, relays RTP of trunk calls |
-| `postgres` | `sip-server/postgres` | `postgres/` | PostgreSQL 17 with the schema in `postgres/init/` |
-| `admin` | `sip-server/admin` | `admin/` | web UI for the database and kamailio RPC |
-| `echo` | `sip-server/echo` | `echo/` | sipp echo test, reached by dialling `*43` |
-| `media` | `sip-server/media` | `media/` | Asterisk: announcements and voicemail, only reachable by kamailio (SIP on 127.0.0.1:5080) |
+| `kamailio` | `ghcr.io/tidewire/kamailio` | [tidewire/kamailio](https://github.com/tidewire/kamailio) | Kamailio 6.1.4 built from source, configuration in `config/` |
+| `rtpengine` | `ghcr.io/tidewire/rtpengine` | [tidewire/rtpengine](https://github.com/tidewire/rtpengine) | rtpengine (sipwise) built from source, relays RTP of trunk calls |
+| `postgres` | `ghcr.io/tidewire/postgres` | [tidewire/postgres](https://github.com/tidewire/postgres) | PostgreSQL 17 with the schema in `init/` |
+| `admin` | `ghcr.io/tidewire/admin` | [tidewire/admin](https://github.com/tidewire/admin) | web UI for the database and kamailio RPC |
+| `echo` | `ghcr.io/tidewire/echo` | [tidewire/echo](https://github.com/tidewire/echo) | sipp echo test, reached by dialling `*43` |
+| `media` | `ghcr.io/tidewire/media` | [tidewire/media](https://github.com/tidewire/media) | Asterisk: announcements and voicemail, only reachable by kamailio (SIP on 127.0.0.1:5080) |
 
-Persistent data lives in named docker volumes only: `sip-server_pgdata` (database), `sip-server_voicemail` (voicemail messages and greetings) and `sip-server_kamailio-run` (RPC sockets shared by kamailio and admin). Configuration and SQL scripts are baked into the images, there are no bind mounts.
+Persistent data lives in named docker volumes only: `sip-server_pgdata` (database), `sip-server_voicemail` (voicemail messages and greetings) and `sip-server_kamailio-run` (RPC sockets shared by kamailio and admin). Configuration and SQL scripts are baked into the images. The only optional bind mount is the TLS certificate of kamailio (`./certs/kamailio.pem`, see `docker-compose.yml`); without it kamailio generates a self-signed certificate on every start.
 
 ## Requirements
 *  docker
 *  docker compose v2
 
 ## Usage
-###### build all images
-`docker compose build`
-
-Versions can be overridden with build args, e.g. `docker compose build --build-arg KAMAILIO_VERSION=6.1.4 kamailio` or `--build-arg RTPENGINE_VERSION=mr26.2.1.3 rtpengine`.
-
 ###### start
 `docker compose up -d`
 
-###### apply changes of `kamailio/config/` (or any other image)
-`docker compose up -d --build kamailio`
+###### update to the latest images
+`docker compose pull && docker compose up -d`
 
 ###### stop / start
 `docker compose stop` / `docker compose start`
@@ -37,12 +32,26 @@ Versions can be overridden with build args, e.g. `docker compose build --build-a
 ###### remove all containers and images (`-v` also deletes the database volume)
 `docker compose down --rmi all`
 
-###### use published images instead of building
-Set `IMAGE_PREFIX=ghcr.io/<owner>` (and optionally `IMAGE_TAG`) in `.env`, then `docker compose pull && docker compose up -d`.
+###### pin a version
+Set `IMAGE_TAG` in `.env`, e.g. `IMAGE_TAG=sha-1234567`. `IMAGE_REGISTRY` (default `ghcr.io/tidewire`) selects another registry or fork.
+
+###### build the images locally
+Clone the image repositories next to this one:
+
+```sh
+for r in sip-server kamailio rtpengine postgres admin echo media; do git clone https://github.com/tidewire/$r; done
+cd sip-server
+docker compose -f docker-compose.yml -f compose.build.yml build
+docker compose -f docker-compose.yml -f compose.build.yml up -d
+```
+
+Apply a change of one image, e.g. `../kamailio/config/kamailio.cfg`: `docker compose -f docker-compose.yml -f compose.build.yml up -d --build kamailio`
+
+Versions can be overridden with build args, e.g. `--build-arg KAMAILIO_VERSION=6.1.4 kamailio` or `--build-arg RTPENGINE_VERSION=mr26.2.1.3 rtpengine`.
 
 ## CI
-* `build` (push to main, pull requests): builds all six images and runs a smoke test for each (kamailio config check, `rtpengine --version`, `asterisk -V`, ...), validates `docker-compose.yml`.
-* `publish` (manual, *Actions → publish → Run workflow*): builds all images and pushes them to the GitHub Container Registry as `ghcr.io/<repository owner>/<image>` with tags `latest`, `sha-<commit>` and, for kamailio and rtpengine, the version from the Dockerfile (e.g. `6.1.4`, `mr26.2.1.3`). Uses the built-in `GITHUB_TOKEN`, no secrets needed. New packages are private by default, change their visibility in the package settings.
+* every image repository builds its image on push and pull requests and runs a smoke test (kamailio config check, `rtpengine --version`, `asterisk -V`, ...). Pushes to `main` publish `ghcr.io/tidewire/<image>` with the tags `latest`, `sha-<commit>` and, for kamailio and rtpengine, the version from the Dockerfile (e.g. `6.1.4`, `mr26.2.1.3`). A git tag `v<version>` publishes `<version>`.
+* this repository validates the compose files.
 
 ## Environment variables
 * `PUBLIC_IP=1.2.3.4` required, LAN address of the host for phones (SIP and SDP of internal legs, rtpengine interface `lan`)
@@ -61,9 +70,9 @@ Internal calls use direct media between the phones. Trunk calls are relayed by r
 Active calls: `docker compose exec kamailio kamcmd rtpengine.show all`
 
 ## Users, groups and trunks
-Users and trunks live in a PostgreSQL database (service `postgres`). The schema in `postgres/init/` is loaded when the data volume is created for the first time. Updates for existing databases are in `postgres/migrations/`, apply them with e.g.
+Users and trunks live in a PostgreSQL database (service `postgres`). The schema in `init/` of [tidewire/postgres](https://github.com/tidewire/postgres) is loaded when the data volume is created for the first time. Updates for existing databases are in the [postgres](https://github.com/tidewire/postgres) repository (`migrations/`), apply them with e.g.
 
-`docker compose exec -T postgres psql -U kamailio kamailio < postgres/migrations/009-media.sql`
+`docker compose exec -T postgres psql -U kamailio kamailio < ../postgres/migrations/009-media.sql`
 
 * Only users in table `subscriber` can register or place calls (digest authentication, plain text `password`).
 * Parallel registrations per user: `settings.max_contacts` (default 1), overridden per user by `subscriber.max_contacts` (NULL = global value). Read on every REGISTER, no reload needed.
@@ -132,14 +141,14 @@ UPDATE trunk SET ring_timeout = 30 WHERE name = 'provider';
 
 For trunks on the internet use the provider networks as `inbound_src` (e.g. 1&1: `'{212.227.0.0/16,82.144.32.0/19}'`) and restrict the UDP 5060 port forwarding to them as well.
 
-See `postgres/examples/example-data.sql` for all trunk types. After changing trunks with `register = true`, reload the registrations:
+See `examples/example-data.sql` in [tidewire/postgres](https://github.com/tidewire/postgres) for all trunk types. After changing trunks with `register = true`, reload the registrations:
 
 `docker compose exec kamailio kamcmd uac.reg_reload`
 
 `docker compose exec kamailio kamcmd uac.reg_dump` shows their state.
 
 ## Voicemail and announcements
-Service `media` (Asterisk 22, `media/`) plays announcements and hosts the voicemail boxes. Only kamailio talks to it (SIP on `127.0.0.1:5080`), RTP flows directly between the phones and `PUBLIC_IP`:47000-47999. It reads the boxes from the database (views `vm_mailbox`, `ps_endpoints`, `ps_aors`), the messages are stored in the volume `sip-server_voicemail`.
+Service `media` (Asterisk 22, [tidewire/media](https://github.com/tidewire/media)) plays announcements and hosts the voicemail boxes. Only kamailio talks to it (SIP on `127.0.0.1:5080`), RTP flows directly between the phones and `PUBLIC_IP`:47000-47999. It reads the boxes from the database (views `vm_mailbox`, `ps_endpoints`, `ps_aors`), the messages are stored in the volume `sip-server_voicemail`.
 
 Media: Opus, G.722, A-law, µ-law and G.729 (in this order, Asterisk's order decides), as plain RTP or SRTP. Kamailio checks the phone's SDP and adds `X-Media-Crypto: sdes` (`a=crypto`, also optional SRTP on `RTP/AVP`) or `X-Media-Crypto: dtls` (`a=fingerprint` on `UDP/TLS/RTP/SAVP`). This header selects the Asterisk endpoint `kamailio-sdes` or `kamailio-dtls`, and Asterisk generates a self-signed DTLS certificate itself. ICE/WebRTC is not supported. The prompts are included as G.722, A-law, µ-law, G.729 and sln16 (16 kHz linear) files, so only Opus calls are transcoded: they are encoded from sln16 because there are no official Opus prompts. G.729 is pass-through only (Alpine has no G.729 codec): announcements work, but voicemail needs one of the other codecs.
 
@@ -189,11 +198,11 @@ Kamailio decides why a call fails, so it also sets the SIP error reply and the `
 Not changed: a cancelled call (487), replies within a dialog, and calls answered by voicemail or the echo test (they end with BYE).
 
 Where to change it:
-* `kamailio/config/kamailio.cfg`: a failure sets `$var(code)`, `$var(phrase)`, `$var(cause)` and `$var(ctext)`, then calls `route(FAIL)`. That route adds the Reason header and sends the reply. Announcements call `route(ANNOUNCE)` first, which keeps those values for `failure_route[MANAGE_FAILURE]`. The Reason headers added to trunk replies are in `onreply_route[MANAGE_REPLY]`.
-* `media/config/extensions.conf`: prompt of each `ann-<name>` extension. Its `CAUSE` only matches the table, because kamailio replaces the reply.
+* `config/kamailio.cfg` of [tidewire/kamailio](https://github.com/tidewire/kamailio): a failure sets `$var(code)`, `$var(phrase)`, `$var(cause)` and `$var(ctext)`, then calls `route(FAIL)`. That route adds the Reason header and sends the reply. Announcements call `route(ANNOUNCE)` first, which keeps those values for `failure_route[MANAGE_FAILURE]`. The Reason headers added to trunk replies are in `onreply_route[MANAGE_REPLY]`.
+* `config/extensions.conf` of [tidewire/media](https://github.com/tidewire/media): prompt of each `ann-<name>` extension. Its `CAUSE` only matches the table, because kamailio replaces the reply.
 
 ## Admin web UI
-Service `admin` (Go, `admin/`) serves a web UI on `http://<host>:8080` (`ADMIN_LISTEN`):
+Service `admin` (Go, [tidewire/admin](https://github.com/tidewire/admin)) serves a web UI on `http://<host>:8080` (`ADMIN_LISTEN`):
 * spreadsheet-like editor for all tables of the database: edit cells in place, add/delete rows, booleans as checkbox, foreign keys as dropdown. Changes are highlighted and written in one transaction on **Save** (Ctrl+S), a failing constraint writes nothing.
 * **Reload registrations** (`uac.reg_reload`), **Restart kamailio** and an RPC console (e.g. `uac.reg_dump`, `ul.dump`)
 

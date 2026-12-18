@@ -1,0 +1,17 @@
+# Build the images from local checkouts of the image repositories, cloned next
+# to this one (../kamailio, ../rtpengine, ...):
+#   docker compose -f docker-compose.yml -f compose.build.yml build
+#   docker compose -f docker-compose.yml -f compose.build.yml up -d --build kamailio
+services:
+    rtpengine:
+        build: ../rtpengine
+    echo:
+        build: ../echo
+    media:
+        build: ../media
+    postgres:
+        build: ../postgres
+    kamailio:
+        build: ../kamailio
+    admin:
+        build: ../admin
