@@ -13,7 +13,16 @@ SIP server based on Kamailio with PostgreSQL provisioning, rtpengine media relay
 | `echo` | `ghcr.io/tidewire/echo` | [tidewire/echo](https://github.com/tidewire/echo) | sipp echo test, reached by dialling `*43` |
 | `media` | `ghcr.io/tidewire/media` | [tidewire/media](https://github.com/tidewire/media) | Asterisk: announcements and voicemail, only reachable by kamailio (SIP on 127.0.0.1:5080) |
 
-Persistent data lives in named docker volumes only: `sip-server_pgdata` (database), `sip-server_voicemail` (voicemail messages and greetings) and `sip-server_kamailio-run` (RPC sockets shared by kamailio and admin). Configuration and SQL scripts are baked into the images. The only optional bind mount is the TLS certificate of kamailio (`./certs/kamailio.pem`, see `docker-compose.yml`); without it kamailio generates a self-signed certificate on every start.
+Persistent data lives in named docker volumes only: `sip-server_pgdata` (database), `sip-server_voicemail` (voicemail messages and greetings) and `sip-server_kamailio-run` (RPC sockets shared by kamailio and admin). Configuration and SQL scripts are baked into the images. The only optional bind mount is the TLS certificate of kamailio; without it kamailio generates a self-signed certificate on every start. To keep your own certificate, put it in `certs/kamailio.pem` (certificate and key, PEM) and add a `compose.override.yml` (ignored by git, loaded automatically by `docker compose`):
+
+```yaml
+services:
+    kamailio:
+        volumes:
+            - ./certs/kamailio.pem:/usr/etc/kamailio/kamailio.pem:ro,z
+```
+
+(`z` relabels the file for SELinux hosts.)
 
 ## Requirements
 *  docker

@@ -68,7 +68,7 @@ services:
             - kamailio-run:/var/run/kamailio
             # optional: own TLS certificate (certificate + key, PEM), otherwise a
             # self-signed one is generated on every start
-            # - ./certs/kamailio.pem:/usr/etc/kamailio/kamailio.pem:ro
+            # - ./certs/kamailio.pem:/usr/etc/kamailio/kamailio.pem:ro,z
         network_mode: "host"
         restart: unless-stopped
         depends_on:
