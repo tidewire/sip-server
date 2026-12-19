@@ -59,9 +59,8 @@ services:
         volumes:
             # RPC sockets, shared with the admin UI
             - kamailio-run:/var/run/kamailio
-            # optional: own TLS certificate (certificate + key, PEM), otherwise a
-            # self-signed one is generated on every start
-            # - ./certs/kamailio.pem:/usr/etc/kamailio/kamailio.pem:ro,z
+            # TLS certificate, written by admin from the setting tls_certificate
+            - kamailio-tls:/usr/etc/kamailio/tls
         network_mode: "host"
         restart: unless-stopped
         depends_on:
@@ -69,6 +68,9 @@ services:
                 condition: service_healthy
             rtpengine:
                 condition: service_started
+            # admin writes the TLS certificate before it reports healthy
+            admin:
+                condition: service_healthy
         environment:
             - PUBLIC_IP=${PUBLIC_IP:-0.0.0.0}
             - EXTERNAL_IP=${EXTERNAL_IP:-${PUBLIC_IP:-0.0.0.0}}
@@ -83,8 +85,11 @@ services:
         depends_on:
             postgres:
                 condition: service_healthy
+        # healthy (HEALTHCHECK of the image): database reachable and TLS
+        # certificate of kamailio written
         volumes:
             - kamailio-run:/var/run/kamailio
+            - kamailio-tls:/tls
             # optional: restart and container state via the docker API (gives root
             # access to the host!), with SELinux also needs security_opt label=disable.
             # Without it kamailio is restarted with RPC core.kill + restart policy.
@@ -93,9 +98,11 @@ services:
             # no authentication: bind to a trusted address
             - ADMIN_LISTEN=${ADMIN_LISTEN:-0.0.0.0:8080}
             - KAMAILIO_CONTAINER=kamailio
+            - KAMAILIO_TLS_PEM=/tls/kamailio.pem
             - DBURL=postgres://kamailio:${DB_PASSWORD:?set DB_PASSWORD in .env}@127.0.0.1:5432/kamailio
 
 volumes:
     pgdata:
     kamailio-run:
+    kamailio-tls:
     voicemail:

@@ -12,16 +12,18 @@ SIP server based on Kamailio with PostgreSQL provisioning, rtpengine media relay
 | `admin` | `ghcr.io/tidewire/admin` | [tidewire/admin](https://github.com/tidewire/admin) | web UI for the database and kamailio RPC |
 | `media` | `ghcr.io/tidewire/media` | [tidewire/media](https://github.com/tidewire/media) | Asterisk: announcements, voicemail and the `*43` echo test, only reachable by kamailio (SIP on 127.0.0.1:5080) |
 
-Persistent data lives in named docker volumes only: `sip-server_pgdata` (database), `sip-server_voicemail` (voicemail messages and greetings) and `sip-server_kamailio-run` (RPC sockets shared by kamailio and admin). Configuration and SQL scripts are baked into the images. The only optional bind mount is the TLS certificate of kamailio; without it kamailio generates a self-signed certificate on every start. To keep your own certificate, put it in `certs/kamailio.pem` (certificate and key, PEM) and add a `compose.override.yml` (ignored by git, loaded automatically by `docker compose`):
+Persistent data lives in named docker volumes only: `sip-server_pgdata` (database), `sip-server_voicemail` (voicemail messages and greetings), `sip-server_kamailio-run` (RPC sockets shared by kamailio and admin) and `sip-server_kamailio-tls` (TLS certificate of kamailio, written by admin). Configuration and SQL scripts are baked into the images, there are no bind mounts.
 
-```yaml
-services:
-    kamailio:
-        volumes:
-            - ./certs/kamailio.pem:/usr/etc/kamailio/kamailio.pem:ro,z
+Start order: postgres (healthy) → admin (healthy) → kamailio. Admin is healthy when the database is reachable and the TLS certificate is written.
+
+### TLS certificate
+The certificate and private key of kamailio (TLS on port 5061) are stored in the database, setting `tls_certificate` (PKCS#12, base64). Admin creates a self-signed certificate (CN = setting `realm`) when there is none and writes it as PEM into the volume `kamailio-tls`, kamailio reads it on start. To use your own certificate (PEM with certificate, chain and key):
+
+```sh
+openssl pkcs12 -export -in certs/kamailio.pem -passout pass: | base64 | tr -d '\n'
 ```
 
-(`z` relabels the file for SELinux hosts.)
+Paste the output as value of `tls_certificate` in admin (table `settings`), save and restart kamailio. A `compose.override.yml` that mounts `certs/kamailio.pem` into kamailio (earlier versions) is obsolete: remove it after the import.
 
 ## Requirements
 *  docker
@@ -82,7 +84,7 @@ Versions can be overridden with build args, e.g. `--build-arg KAMAILIO_VERSION=6
 * `PUBLIC_IP=1.2.3.4` required, LAN address of the host for phones (SIP and SDP of internal legs, rtpengine interface `lan`)
 * `EXTERNAL_IP` default=`PUBLIC_IP`, public address written into the SDP towards trunks (rtpengine interface `wan`). Set it when the host is behind NAT and forward UDP 49000-49999 (rtpengine) to the host.
 * `DB_PASSWORD` required, password of the PostgreSQL user `kamailio` (keep it URL safe, it is part of `DBURL`)
-* `SIP_REALM` default=kamailio, digest realm for user authentication. It is copied into table `settings` when the database is created.
+* `SIP_REALM` default=kamailio, digest realm for user authentication. It is stored as setting `realm` when the database is created.
 * `ADMIN_LISTEN` default=0.0.0.0:8080, address of the admin web UI
 
 Copy `.env.example` to `.env` next to `docker-compose.yml` and adjust it.
@@ -99,8 +101,10 @@ Users and trunks live in a PostgreSQL database (service `postgres`). The schema 
 
 `docker compose exec -T postgres psql -U kamailio kamailio < ../postgres/migrations/009-media.sql`
 
+Settings (table `settings`) are rows of `key`, `format` (`text`, `number`, `boolean`, `pem`, `base64`, `pkcs12`) and `value`: `realm`, `lan_contact` (contact address of LAN trunk registrations), `max_contacts`, `voicemail_number`, `voicemail_timeout` and `tls_certificate`. Migration `010-settings-kv.sql` replaces the old one-row table and does not copy its values: pass `-v realm=... -v lan_contact=<PUBLIC_IP>:5060` and set the other settings again afterwards.
+
 * Only users in table `subscriber` can register or place calls (digest authentication, plain text `password`).
-* Parallel registrations per user: `settings.max_contacts` (default 1), overridden per user by `subscriber.max_contacts` (NULL = global value). Read on every REGISTER, no reload needed.
+* Parallel registrations per user: setting `max_contacts` (default 1), overridden per user by `subscriber.max_contacts` (NULL = global value). Read on every REGISTER, no reload needed.
   * `1`: the last registration wins, older devices of the user are removed and no longer receive calls
   * `N > 1`: up to N devices stay registered and all of them ring in parallel; a new device beyond N replaces the oldest registration
 * Device type: a registration whose User-Agent contains `Desk_Phone_IP` is a `Unify` phone, all others are `Generic`. The type is kept per registered device and recorded in `subscriber.device_type` (type of the last registration).
@@ -108,7 +112,7 @@ Users and trunks live in a PostgreSQL database (service `postgres`). The schema 
 * Every user gets a dedicated trunk for outgoing calls (`subscriber.trunk_id`, set with `kam_user_trunk`).
 * Optional fallback for users without a dedicated trunk: users belong to groups (`user_group`), trunks are assigned to groups (`group_trunk`, lowest `priority` wins).
 * Dialled numbers are handled in this order:
-  1. the voicemail number `settings.voicemail_number` (default `*86`): own voicemail box, see [Voicemail and announcements](#voicemail-and-announcements)
+  1. the voicemail number (setting `voicemail_number`) (default `*86`): own voicemail box, see [Voicemail and announcements](#voicemail-and-announcements)
   2. feature codes starting with `*` or `#`, never sent to a trunk:
      * `*43` echo test (service `media`, extension `echo`): explanation prompt, then your own audio is echoed until `#` or hangup, then a closing prompt
      * all others: announcement "feature not available" (501, see [Error replies and Reason headers](#error-replies-and-reason-headers))
@@ -178,14 +182,15 @@ Service `media` (Asterisk 22, [tidewire/media](https://github.com/tidewire/media
 Media: Opus, G.722, A-law, µ-law and G.729 (in this order, Asterisk's order decides), as plain RTP or SRTP. Kamailio checks the phone's SDP and adds `X-Media-Crypto: sdes` (`a=crypto`, also optional SRTP on `RTP/AVP`) or `X-Media-Crypto: dtls` (`a=fingerprint` on `UDP/TLS/RTP/SAVP`). This header selects the Asterisk endpoint `kamailio-sdes` or `kamailio-dtls`, and Asterisk generates a self-signed DTLS certificate itself. ICE/WebRTC is not supported. The prompts are included as G.722, A-law, µ-law, G.729 and sln16 (16 kHz linear) files, so only Opus calls are transcoded: they are encoded from sln16 because there are no official Opus prompts. G.729 is pass-through only (Alpine has no G.729 codec): announcements work, but voicemail needs one of the other codecs.
 
 Voicemail: every user in `subscriber` has a box (context `default`, mailbox = `username`).
-* Internal calls go to the callee's voicemail when the callee is not registered (immediately), does not answer within `settings.voicemail_timeout` seconds (default 20), or replies busy / declined (486, 600, 603: busy greeting). Read on every call, no reload needed.
-* Dialling `settings.voicemail_number` (default `*86`, can also be a plain number like `8000`) opens the caller's own box. It asks for the PIN `subscriber.vm_pin` (default `0000`); a PIN changed in the voicemail menu is written back to `subscriber.vm_pin`.
+* Internal calls go to the callee's voicemail when the callee is not registered (immediately), does not answer within setting `voicemail_timeout` seconds (default 20), or replies busy / declined (486, 600, 603: busy greeting). Read on every call, no reload needed.
+* Dialling setting `voicemail_number` (default `*86`, can also be a plain number like `8000`) opens the caller's own box. It asks for the PIN `subscriber.vm_pin` (default `0000`); a PIN changed in the voicemail menu is written back to `subscriber.vm_pin`.
 * Message waiting indication: asterisk sends `NOTIFY message-summary` for `sip:<user>@127.0.0.1`, kamailio forwards it to all registered devices of the user (unsolicited MWI). Phones that `SUBSCRIBE` to `message-summary` (to their own AoR or the voicemail number) get a subscription for their own box. Unsolicited MWI for users added while `media` is running starts after `docker compose exec media asterisk -rx "module reload res_pjsip_mwi.so"` (or a restart of `media`).
 * Incoming trunk calls do not go to voicemail (a trunk rings a group, see [Incoming calls](#incoming-calls)).
 
 ```sql
 -- voicemail number and ring time before voicemail
-UPDATE settings SET voicemail_number = '8000', voicemail_timeout = 25;
+UPDATE settings SET value = '8000' WHERE key = 'voicemail_number';
+UPDATE settings SET value = '25' WHERE key = 'voicemail_timeout';
 -- PIN of a user
 UPDATE subscriber SET vm_pin = '4711' WHERE username = '1001';
 ```
