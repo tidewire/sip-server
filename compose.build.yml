@@ -5,8 +5,6 @@
 services:
     rtpengine:
         build: ../rtpengine
-    echo:
-        build: ../echo
     media:
         build: ../media
     postgres:

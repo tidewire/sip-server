@@ -15,21 +15,14 @@ services:
             --interface=wan/${PUBLIC_IP}!${EXTERNAL_IP:-${PUBLIC_IP}}
             --port-min=49000 --port-max=49999
 
-    echo:
-        image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/echo:${IMAGE_TAG:-latest}
-        container_name: echo
-        network_mode: "host"
-        restart: unless-stopped
-        # SIP on 127.0.0.1:5090 (only kamailio talks to it), RTP echo on PUBLIC_IP:48000
-        command: sh -c "exec sipp -sf /etc/sipp/echo.xml -i 127.0.0.1 -p 5090 -mi ${PUBLIC_IP:-0.0.0.0} -mp 48000 -rtp_echo -nostdin -trace_err -error_file /tmp/echo_errors.log > /dev/null"
-
     media:
         image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/media:${IMAGE_TAG:-latest}
         container_name: media
         network_mode: "host"
         restart: unless-stopped
-        # asterisk: announcements and voicemail, SIP on 127.0.0.1:5080 (only
-        # kamailio talks to it), RTP to the phones on PUBLIC_IP:47000-47999
+        # asterisk: announcements, voicemail and the *43 echo test, SIP on
+        # 127.0.0.1:5080 (only kamailio talks to it), RTP to the phones on
+        # PUBLIC_IP:47000-47999
         depends_on:
             postgres:
                 condition: service_healthy

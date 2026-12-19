@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/tidewire/sip-server/actions/workflows/ci.yml/badge.svg)](https://github.com/tidewire/sip-server/actions/workflows/ci.yml)
 
-SIP server based on Kamailio with PostgreSQL provisioning, rtpengine media relay, an Asterisk media server for announcements and voicemail, an echo test service and a web admin UI. This repository holds the `docker compose` stack; every image has its own repository and is published to the GitHub Container Registry.
+SIP server based on Kamailio with PostgreSQL provisioning, rtpengine media relay, an Asterisk media server for announcements, voicemail and the echo test, and a web admin UI. This repository holds the `docker compose` stack; every image has its own repository and is published to the GitHub Container Registry.
 
 | Service / container | Image | Repository | Description |
 |---|---|---|---|
@@ -10,8 +10,7 @@ SIP server based on Kamailio with PostgreSQL provisioning, rtpengine media relay
 | `rtpengine` | `ghcr.io/tidewire/rtpengine` | [tidewire/rtpengine](https://github.com/tidewire/rtpengine) | rtpengine (sipwise) built from source, relays RTP of trunk calls |
 | `postgres` | `ghcr.io/tidewire/postgres` | [tidewire/postgres](https://github.com/tidewire/postgres) | PostgreSQL 18 with the schema in `init/` |
 | `admin` | `ghcr.io/tidewire/admin` | [tidewire/admin](https://github.com/tidewire/admin) | web UI for the database and kamailio RPC |
-| `echo` | `ghcr.io/tidewire/echo` | [tidewire/echo](https://github.com/tidewire/echo) | sipp echo test, reached by dialling `*43` |
-| `media` | `ghcr.io/tidewire/media` | [tidewire/media](https://github.com/tidewire/media) | Asterisk: announcements and voicemail, only reachable by kamailio (SIP on 127.0.0.1:5080) |
+| `media` | `ghcr.io/tidewire/media` | [tidewire/media](https://github.com/tidewire/media) | Asterisk: announcements, voicemail and the `*43` echo test, only reachable by kamailio (SIP on 127.0.0.1:5080) |
 
 Persistent data lives in named docker volumes only: `sip-server_pgdata` (database), `sip-server_voicemail` (voicemail messages and greetings) and `sip-server_kamailio-run` (RPC sockets shared by kamailio and admin). Configuration and SQL scripts are baked into the images. The only optional bind mount is the TLS certificate of kamailio; without it kamailio generates a self-signed certificate on every start. To keep your own certificate, put it in `certs/kamailio.pem` (certificate and key, PEM) and add a `compose.override.yml` (ignored by git, loaded automatically by `docker compose`):
 
@@ -65,7 +64,7 @@ PostgreSQL 18 keeps its data in `/var/lib/postgresql/18/docker`, so the volume i
 Clone the image repositories next to this one:
 
 ```sh
-for r in sip-server kamailio rtpengine postgres admin echo media; do git clone https://github.com/tidewire/$r; done
+for r in sip-server kamailio rtpengine postgres admin media; do git clone https://github.com/tidewire/$r; done
 cd sip-server
 docker compose -f docker-compose.yml -f compose.build.yml build
 docker compose -f docker-compose.yml -f compose.build.yml up -d
@@ -111,7 +110,7 @@ Users and trunks live in a PostgreSQL database (service `postgres`). The schema 
 * Dialled numbers are handled in this order:
   1. the voicemail number `settings.voicemail_number` (default `*86`): own voicemail box, see [Voicemail and announcements](#voicemail-and-announcements)
   2. feature codes starting with `*` or `#`, never sent to a trunk:
-     * `*43` echo test (service `echo`, sipp answering on 127.0.0.1:5090 and echoing RTP on `PUBLIC_IP`:48000)
+     * `*43` echo test (service `media`, extension `echo`): explanation prompt, then your own audio is echoed until `#` or hangup, then a closing prompt
      * all others: announcement "feature not available" (501, see [Error replies and Reason headers](#error-replies-and-reason-headers))
   3. internal numbers: the extension (`username`) or the `number` of a local user. Not registered, not answered, busy or declined: voicemail of the user
   4. everything else leaves through the caller's trunk
@@ -174,7 +173,7 @@ See `examples/example-data.sql` in [tidewire/postgres](https://github.com/tidewi
 `docker compose exec kamailio kamcmd uac.reg_dump` shows their state.
 
 ## Voicemail and announcements
-Service `media` (Asterisk 22, [tidewire/media](https://github.com/tidewire/media)) plays announcements and hosts the voicemail boxes. Only kamailio talks to it (SIP on `127.0.0.1:5080`), RTP flows directly between the phones and `PUBLIC_IP`:47000-47999. It reads the boxes from the database (views `vm_mailbox`, `ps_endpoints`, `ps_aors`), the messages are stored in the volume `sip-server_voicemail`.
+Service `media` (Asterisk 22, [tidewire/media](https://github.com/tidewire/media)) plays announcements, hosts the voicemail boxes and runs the `*43` echo test. Only kamailio talks to it (SIP on `127.0.0.1:5080`), RTP flows directly between the phones and `PUBLIC_IP`:47000-47999. It reads the boxes from the database (views `vm_mailbox`, `ps_endpoints`, `ps_aors`), the messages are stored in the volume `sip-server_voicemail`.
 
 Media: Opus, G.722, A-law, µ-law and G.729 (in this order, Asterisk's order decides), as plain RTP or SRTP. Kamailio checks the phone's SDP and adds `X-Media-Crypto: sdes` (`a=crypto`, also optional SRTP on `RTP/AVP`) or `X-Media-Crypto: dtls` (`a=fingerprint` on `UDP/TLS/RTP/SAVP`). This header selects the Asterisk endpoint `kamailio-sdes` or `kamailio-dtls`, and Asterisk generates a self-signed DTLS certificate itself. ICE/WebRTC is not supported. The prompts are included as G.722, A-law, µ-law, G.729 and sln16 (16 kHz linear) files, so only Opus calls are transcoded: they are encoded from sln16 because there are no official Opus prompts. G.729 is pass-through only (Alpine has no G.729 codec): announcements work, but voicemail needs one of the other codecs.
 
