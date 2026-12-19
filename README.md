@@ -110,7 +110,7 @@ Settings (table `settings`) are rows of `key`, `format` (`text`, `number`, `bool
 * Device type: a registration whose User-Agent contains `Desk_Phone_IP` is a `Unify` phone, all others are `Generic`. The type is kept per registered device and recorded in `subscriber.device_type` (type of the last registration).
   * Call messages sent to a Unify phone (INVITE, 180, 183, 200, re-INVITE, UPDATE, ACK, BYE, ...) get `X-Siemens-Call-Type: ST-secure` when the SDP carries secure media (SDES `a=crypto`, DTLS `a=fingerprint`, ZRTP `a=zrtp-hash`, MIKEY, `RTP/SAVP(F)`), otherwise `ST-insecure`. An existing `X-Siemens-Call-Type` header is left unchanged.
 * Every user gets a dedicated trunk for outgoing calls (`subscriber.trunk_id`, set with `kam_user_trunk`).
-* Optional fallback for users without a dedicated trunk: users belong to groups (`user_group`), trunks are assigned to groups (`group_trunk`, lowest `priority` wins).
+* Optional fallback for users without a dedicated trunk: groups are rows of table `groups` (`id`, `name`), a user belongs to the groups listed in `subscriber.groups` (array of `groups.id`, unknown ids are rejected, a deleted group is removed from all users), trunks are assigned to groups (`group_trunk`, lowest `priority` wins).
 * Dialled numbers are handled in this order:
   1. the voicemail number (setting `voicemail_number`) (default `*86`): own voicemail box, see [Voicemail and announcements](#voicemail-and-announcements)
   2. feature codes starting with `*` or `#`, never sent to a trunk:
@@ -149,6 +149,8 @@ UPDATE subscriber SET max_contacts = 3 WHERE username = '1001';
 
 -- optional group fallback
 SELECT kam_user_to_group('1001', 'office');
+-- or set all groups of a user by id
+UPDATE subscriber SET groups = '{1,2}' WHERE username = '1001';
 SELECT kam_trunk_to_group('provider', 'office', 0);
 ```
 
