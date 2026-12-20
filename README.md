@@ -129,6 +129,24 @@ Settings (table `settings`) are rows of `key`, `format` (`text`, `number`, `bool
   * digest on INVITE only: `register = false` with `auth_username` / `auth_password`
   * IP based: no credentials, set `from_user` for the caller ID
 * Trunk options: `send_pai` (send P-Asserted-Identity, default true), `lan` (trunk is on the LAN: kamailio uses its LAN address `PUBLIC_IP` instead of `EXTERNAL_IP` in Contact, Record-Route, SDP and registration)
+* Keepalive, see [Keepalive](#keepalive): `keepalive_mode` and `keepalive_interval` per user (all its registered devices) and per trunk
+
+### Keepalive
+Kamailio sends keepalives to every registered device of a user and to every enabled trunk (outbound proxy, else the domain). They keep NAT bindings and connections open and find devices and trunks that are gone. `keepalive_mode` (subscribers and trunks) picks the method by transport, every `keepalive_interval` seconds (10 to 3600, default 60):
+
+| `keepalive_mode` | UDP | TCP / TLS |
+|---|---|---|
+| `auto` (default) | SIP OPTIONS | TCP keepalive (`SO_KEEPALIVE`) of the connection, idle time = interval, then 3 probes 10 s apart |
+| `options` | SIP OPTIONS | SIP OPTIONS over the connection |
+| `crlf` | SIP OPTIONS | double-CRLF ping ([RFC 5626](https://www.rfc-editor.org/rfc/rfc5626#section-4.4.1)) over the connection |
+| `off` | – | – (TCP keepalive switched off on the connection) |
+
+* Any reply to an OPTIONS counts (also 401, 404, 405 ...), only a timeout does not. 3 unanswered OPTIONS in a row, or a closed TCP/TLS connection (`tcp`, `crlf`: checked every interval):
+  * device: it is unregistered (`subscribers.reg_expires` is updated), calls go to voicemail instead of ringing a dead device
+  * trunk: it is marked down (`trunks.keepalive_up = false`, admin shows "unreachable") and outgoing calls get the announcement "unreachable" at once (503, cause 38). Kamailio keeps sending keepalives, the next reply marks it up again. `keepalive_up` is NULL (unknown) after a kamailio start and for trunks without keepalive, `keepalive_changed` is the time of the last change.
+* CRLF pings of the devices themselves are answered by kamailio (RFC 5626 pong). The pong to kamailio's own CRLF ping cannot be seen by the script, so `crlf` finds a dead device by its closed connection only.
+* Devices: read at every REGISTER, a changed mode or interval applies at the next registration of the device. The source address of the REGISTER is stored as `received`: calls and keepalives go there, over the connection of the registration.
+* Trunks: kamailio reads them from view `keepalive_trunks` (htable `katrunk`). Admin reloads it after every trunk save; after changes in SQL run `docker compose exec kamailio kamcmd htable.reload katrunk`.
 
 Open a database shell:
 
@@ -147,6 +165,9 @@ SELECT kam_user_trunk('1001', 'provider');
 
 -- optional: allow 3 parallel registrations for this user (all devices ring)
 UPDATE subscribers SET max_contacts = 3 WHERE username = '1001';
+
+-- optional: keepalive with SIP OPTIONS every 30 s on every transport
+UPDATE subscribers SET keepalive_mode = 'options', keepalive_interval = 30 WHERE username = '1001';
 
 -- groups of the user (group is created if missing)
 SELECT kam_user_to_group('1001', 'office');
@@ -219,6 +240,7 @@ Kamailio decides why a call fails, so it also sets the SIP error reply and the `
 | trunk replies 484 (number incomplete) | `ann-incomplete` (`cannot-complete-as-dialed`) | 484 Address Incomplete | `Q.850;cause=28;text="Invalid number format"` |
 | trunk replies 5xx (provider error) | `ann-failed` (`cannot-complete-temp-error`) | 503 Service Unavailable | `Q.850;cause=34;text="No circuit available"` |
 | trunk does not reply at all (not reachable) | `ann-unreachable` (`cannot-complete-network-error`) | 503 Service Unavailable | `Q.850;cause=38;text="Network out of order"` |
+| trunk marked down by the [keepalive](#keepalive) (not tried) | `ann-unreachable` (`cannot-complete-network-error`) | 503 Service Unavailable | `Q.850;cause=38;text="Network out of order"` |
 | trunk replies 486 / 600 (busy) | – | unchanged | provider's, else `Q.850;cause=17;text="User busy"` |
 | trunk replies 603 (declined) | – | unchanged | provider's, else `Q.850;cause=21;text="Call rejected"` |
 | trunk replies 480 / 408 (not answered) | – | unchanged | provider's, else `Q.850;cause=19;text="No answer from user"` |
