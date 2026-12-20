@@ -103,15 +103,15 @@ Users and trunks live in a PostgreSQL database (service `postgres`). The schema 
 
 Settings (table `settings`) are rows of `key`, `format` (`text`, `number`, `boolean`, `pem`, `base64`, `pkcs12`) and `value`: `realm`, `lan_contact` (contact address of LAN trunk registrations), `max_contacts`, `voicemail_number`, `voicemail_timeout` and `tls_certificate`. Migration `010-settings-kv.sql` replaces the old one-row table and does not copy its values: pass `-v realm=... -v lan_contact=<PUBLIC_IP>:5060` and set the other settings again afterwards.
 
-* Only users in table `subscriber` can register or place calls (digest authentication, plain text `password`).
-* Parallel registrations per user: setting `max_contacts` (default 1), overridden per user by `subscriber.max_contacts` (NULL = global value). Read on every REGISTER, no reload needed.
+* Only users in table `subscribers` can register or place calls (digest authentication, plain text `password`).
+* Parallel registrations per user: setting `max_contacts` (default 1), overridden per user by `subscribers.max_contacts` (NULL = global value). Read on every REGISTER, no reload needed.
   * `1`: the last registration wins, older devices of the user are removed and no longer receive calls
   * `N > 1`: up to N devices stay registered and all of them ring in parallel; a new device beyond N replaces the oldest registration
-* Device type: a registration whose User-Agent contains `Desk_Phone_IP` is a `Unify` phone, all others are `Generic`. The type is kept per registered device and recorded in `subscriber.device_type` (type of the last registration).
-* Registration times (unix time, NULL = never), shown read-only in admin: kamailio writes `subscriber.reg_last` (last successful REGISTER of any device of the user) and `subscriber.reg_expires` (when the last of its registrations expires, NULL after the last unregistration). For trunks with `register = true`, admin copies the state of kamailio's trunk registrations (`uac.reg_dump`, every 10 s) to `trunk.reg_last` and `trunk.reg_expires`; `reg_last` is the time admin saw the new registration, up to 10 s late. A `reg_expires` in the past means: not registered.
+* Device type: a registration whose User-Agent contains `Desk_Phone_IP` is a `Unify` phone, all others are `Generic`. The type is kept per registered device and recorded in `subscribers.device_type` (type of the last registration).
+* Registration times (unix time, NULL = never), shown read-only in admin: kamailio writes `subscribers.reg_last` (last successful REGISTER of any device of the user) and `subscribers.reg_expires` (when the last of its registrations expires, NULL after the last unregistration). For trunks with `register = true`, admin copies the state of kamailio's trunk registrations (`uac.reg_dump`, every 10 s) to `trunks.reg_last` and `trunks.reg_expires`; `reg_last` is the time admin saw the new registration, up to 10 s late. A `reg_expires` in the past means: not registered.
   * Call messages sent to a Unify phone (INVITE, 180, 183, 200, re-INVITE, UPDATE, ACK, BYE, ...) get `X-Siemens-Call-Type: ST-secure` when the SDP carries secure media (SDES `a=crypto`, DTLS `a=fingerprint`, ZRTP `a=zrtp-hash`, MIKEY, `RTP/SAVP(F)`), otherwise `ST-insecure`. An existing `X-Siemens-Call-Type` header is left unchanged.
-* Every user has one fixed trunk for outgoing calls (`subscriber.trunk_id`, set with `kam_user_trunk`). There is no fallback: a user without a trunk, or whose trunk is disabled, cannot call out (403, announcement "no trunk").
-* Groups are rows of table `groups` (`id`, `name`, `trunk_id`). A user belongs to the groups listed in `subscriber.groups` (array of `groups.id`, unknown ids are rejected, a deleted group is removed from all users). `groups.trunk_id` is the trunk whose incoming calls ring the group, see [Incoming calls](#incoming-calls).
+* Every user has one fixed trunk for outgoing calls (`subscribers.trunk_id`, set with `kam_user_trunk`). There is no fallback: a user without a trunk, or whose trunk is disabled, cannot call out (403, announcement "no trunk").
+* Groups are rows of table `groups` (`id`, `name`, `trunk_id`). A user belongs to the groups listed in `subscribers.groups` (array of `groups.id`, unknown ids are rejected, a deleted group is removed from all users). `groups.trunk_id` is the trunk whose incoming calls ring the group, see [Incoming calls](#incoming-calls).
 * Dialled numbers are handled in this order:
   1. the voicemail number (setting `voicemail_number`) (default `*86`): own voicemail box, see [Voicemail and announcements](#voicemail-and-announcements)
   2. feature codes starting with `*` or `#`, never sent to a trunk:
@@ -139,27 +139,27 @@ Open a database shell:
 SELECT kam_add_user('1001', '+4930111111', 'secret');
 
 -- trunk
-INSERT INTO trunk (name, domain, proxy, auth_username, auth_password, register, strip, prefix)
+INSERT INTO trunks (name, domain, proxy, auth_username, auth_password, register, strip, prefix)
 VALUES ('provider', 'sip.provider.example', NULL, '4930111111', 'trunk-secret', true, 1, '+49');
 
 -- trunk of the user for outgoing calls
 SELECT kam_user_trunk('1001', 'provider');
 
 -- optional: allow 3 parallel registrations for this user (all devices ring)
-UPDATE subscriber SET max_contacts = 3 WHERE username = '1001';
+UPDATE subscribers SET max_contacts = 3 WHERE username = '1001';
 
 -- groups of the user (group is created if missing)
 SELECT kam_user_to_group('1001', 'office');
 -- or set all groups of a user by id
-UPDATE subscriber SET groups = '{1,2}' WHERE username = '1001';
+UPDATE subscribers SET groups = '{1,2}' WHERE username = '1001';
 ```
 
 ### Incoming calls
 Incoming calls of a trunk ring all registered members of the groups assigned to the trunk (`groups.trunk_id`) in parallel.
 
-* An INVITE without credentials is accepted as trunk call when its source address is in `trunk.inbound_src` (list of networks) and at least one group is assigned to the trunk. Everything else must authenticate as a user.
+* An INVITE without credentials is accepted as trunk call when its source address is in `trunks.inbound_src` (list of networks) and at least one group is assigned to the trunk. Everything else must authenticate as a user.
 * If several trunks match, the one whose `auth_username` equals the called user wins (registered trunks call `sip:<auth_username>@kamailio`).
-* A group has at most one trunk, a trunk can serve several groups: the members of all of them ring (each user once) for `trunk.ring_timeout` seconds (default 60). Nobody answers or nobody registered: `480 Temporarily Unavailable` to the trunk (Q.850 cause 19 / 20).
+* A group has at most one trunk, a trunk can serve several groups: the members of all of them ring (each user once) for `trunks.ring_timeout` seconds (default 60). Nobody answers or nobody registered: `480 Temporarily Unavailable` to the trunk (Q.850 cause 19 / 20).
 * Since the change from `group_trunk` / `trunk.inbound_group_id` to `groups.trunk_id` there is no migration: an existing database has to be recreated.
 
 ```sql
@@ -170,7 +170,7 @@ SELECT kam_group_trunk('office', 'provider');
 SELECT kam_user_to_group('1001', 'office');
 SELECT kam_user_to_group('1002', 'office');
 -- optional: ring time in seconds
-UPDATE trunk SET ring_timeout = 30 WHERE name = 'provider';
+UPDATE trunks SET ring_timeout = 30 WHERE name = 'provider';
 ```
 
 For trunks on the internet use the provider networks as `inbound_src` (e.g. 1&1: `'{212.227.0.0/16,82.144.32.0/19}'`) and restrict the UDP 5060 port forwarding to them as well.
@@ -186,9 +186,9 @@ Service `media` (Asterisk 22, [tidewire/media](https://github.com/tidewire/media
 
 Media: Opus, G.722, A-law, µ-law and G.729 (in this order, Asterisk's order decides), as plain RTP or SRTP. Kamailio checks the phone's SDP and adds `X-Media-Crypto: sdes` (`a=crypto`, also optional SRTP on `RTP/AVP`) or `X-Media-Crypto: dtls` (`a=fingerprint` on `UDP/TLS/RTP/SAVP`). This header selects the Asterisk endpoint `kamailio-sdes` or `kamailio-dtls`, and Asterisk generates a self-signed DTLS certificate itself. ICE/WebRTC is not supported. The prompts are included as G.722, A-law, µ-law, G.729 and sln16 (16 kHz linear) files, so only Opus calls are transcoded: they are encoded from sln16 because there are no official Opus prompts. G.729 is pass-through only (Alpine has no G.729 codec): announcements work, but voicemail needs one of the other codecs.
 
-Voicemail: every user in `subscriber` has a box (context `default`, mailbox = `username`).
+Voicemail: every user in `subscribers` has a box (context `default`, mailbox = `username`).
 * Internal calls go to the callee's voicemail when the callee is not registered (immediately), does not answer within setting `voicemail_timeout` seconds (default 20), or replies busy / declined (486, 600, 603: busy greeting). Read on every call, no reload needed.
-* Dialling setting `voicemail_number` (default `*86`, can also be a plain number like `8000`) opens the caller's own box. It asks for the PIN `subscriber.vm_pin` (default `0000`); a PIN changed in the voicemail menu is written back to `subscriber.vm_pin`.
+* Dialling setting `voicemail_number` (default `*86`, can also be a plain number like `8000`) opens the caller's own box. It asks for the PIN `subscribers.vm_pin` (default `0000`); a PIN changed in the voicemail menu is written back to `subscribers.vm_pin`.
 * Message waiting indication: asterisk sends `NOTIFY message-summary` for `sip:<user>@127.0.0.1`, kamailio forwards it to all registered devices of the user (unsolicited MWI). Phones that `SUBSCRIBE` to `message-summary` (to their own AoR or the voicemail number) get a subscription for their own box. Unsolicited MWI for users added while `media` is running starts after `docker compose exec media asterisk -rx "module reload res_pjsip_mwi.so"` (or a restart of `media`).
 * Incoming trunk calls do not go to voicemail (a trunk rings a group, see [Incoming calls](#incoming-calls)).
 
@@ -197,7 +197,7 @@ Voicemail: every user in `subscriber` has a box (context `default`, mailbox = `u
 UPDATE settings SET value = '8000' WHERE key = 'voicemail_number';
 UPDATE settings SET value = '25' WHERE key = 'voicemail_timeout';
 -- PIN of a user
-UPDATE subscriber SET vm_pin = '4711' WHERE username = '1001';
+UPDATE subscribers SET vm_pin = '4711' WHERE username = '1001';
 ```
 
 Announcements are played in early media (183), so the call is never answered. They use the English prompts of `asterisk-sounds-en`, and the error reply that follows is set by kamailio. See [Error replies and Reason headers](#error-replies-and-reason-headers).
@@ -238,7 +238,7 @@ Where to change it:
 
 ## Admin web UI
 Service `admin` (Go, [tidewire/admin](https://github.com/tidewire/admin)) serves a web UI on `http://<host>:8080` (`ADMIN_LISTEN`):
-* cards for subscriber, trunk, groups and settings with an overlay to add, edit and delete a row; registration times are shown read-only
+* cards for subscribers, trunks, groups and settings with an overlay to add, edit and delete a row; registration times are shown read-only
 * in expert mode a spreadsheet-like editor for all tables of the database: edit cells in place, add/delete rows, booleans as checkbox, foreign keys as dropdown. Changes are highlighted and written in one transaction on **Save** (Ctrl+S), a failing constraint writes nothing.
 * **Reload registrations** (`uac.reg_reload`), **Restart kamailio** and an RPC console (e.g. `uac.reg_dump`, `ul.dump`)
 
