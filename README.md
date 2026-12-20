@@ -141,7 +141,7 @@ Kamailio sends keepalives to every registered device of a user and to every enab
 | `crlf` | SIP OPTIONS | double-CRLF ping ([RFC 5626](https://www.rfc-editor.org/rfc/rfc5626#section-4.4.1)) over the connection |
 | `off` | – | – (TCP keepalive switched off on the connection) |
 
-* Any reply to an OPTIONS counts (also 401, 404, 405 ...), only a timeout does not. 3 unanswered OPTIONS in a row, or a closed TCP/TLS connection (`tcp`, `crlf`: checked every interval):
+* Any reply received for an OPTIONS counts (also 401, 404, 405 ...), a timeout or a local error (no DNS entry, connection refused) does not. 3 unanswered OPTIONS in a row, or a closed TCP/TLS connection (`tcp`, `crlf`: checked every interval):
   * device: it is unregistered (`subscribers.reg_expires` is updated), calls go to voicemail instead of ringing a dead device
   * trunk: it is marked down (`trunks.keepalive_up = false`, admin shows "unreachable") and outgoing calls get the announcement "unreachable" at once (503, cause 38). Kamailio keeps sending keepalives, the next reply marks it up again. `keepalive_up` is NULL (unknown) after a kamailio start and for trunks without keepalive, `keepalive_changed` is the time of the last change.
 * CRLF pings of the devices themselves are answered by kamailio (RFC 5626 pong). The pong to kamailio's own CRLF ping cannot be seen by the script, so `crlf` finds a dead device by its closed connection only.
