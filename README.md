@@ -14,7 +14,20 @@ SIP server based on Kamailio with PostgreSQL provisioning, rtpengine media relay
 
 Persistent data lives in named docker volumes only: `sip-server_pgdata` (database), `sip-server_voicemail` (voicemail messages and greetings), `sip-server_kamailio-run` (RPC sockets shared by kamailio and admin) and `sip-server_kamailio-tls` (TLS certificate of kamailio, written by admin). Configuration and SQL scripts are baked into the images, there are no bind mounts.
 
-Start order: postgres (healthy) → admin (healthy) → kamailio. Admin is healthy when the database is reachable and the TLS certificate is written.
+Start order: postgres (healthy) → admin (healthy) → kamailio, which also waits for rtpengine (healthy). Admin is healthy when the database is reachable and the TLS certificate is written.
+
+### Health
+Every image has a docker `HEALTHCHECK`, `docker compose ps` shows `healthy` / `unhealthy`:
+
+| Container | Check |
+|---|---|
+| `rtpengine` | ng `ping` on `127.0.0.1:22222` answered with `pong` |
+| `media` | SIP OPTIONS to asterisk on `127.0.0.1:5080` answered with 200 |
+| `postgres` | `pg_isready` |
+| `kamailio` | SIP OPTIONS on `127.0.0.1:5060` answered with 200 (kamailio.cfg answers them before request logging) |
+| `admin` | `GET /healthz`: database reachable, TLS certificate written |
+
+Checks run every 2 s during the first 30 s after start, then every 30 s. Last results: `docker inspect --format '{{json .State.Health}}' kamailio`. Health orders the start (`depends_on: condition: service_healthy`) and shows problems; docker does not restart an unhealthy container.
 
 ### TLS certificate
 The certificate and private key of kamailio (TLS on port 5061) are stored in the database, setting `tls_certificate` (PKCS#12, base64). Admin creates a self-signed certificate (CN = setting `realm`) when there is none and writes it as PEM into the volume `kamailio-tls`, kamailio reads it on start. To use your own certificate (PEM with certificate, chain and key):

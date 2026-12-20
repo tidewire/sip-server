@@ -1,5 +1,14 @@
 name: sip-server
 
+# Every image has a HEALTHCHECK (docker ps shows "healthy"):
+#   rtpengine  ng "ping" on 127.0.0.1:22222
+#   media      SIP OPTIONS to asterisk on 127.0.0.1:5080
+#   postgres   pg_isready
+#   kamailio   SIP OPTIONS on 127.0.0.1:5060
+#   admin      database reachable and TLS certificate of kamailio written
+# Health orders the start (depends_on: service_healthy); docker does not
+# restart an unhealthy container.
+
 services:
     rtpengine:
         image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/rtpengine:${IMAGE_TAG:-latest}
@@ -10,7 +19,7 @@ services:
         # interface "lan": PUBLIC_IP towards phones and LAN trunks
         # interface "wan": same local address, advertises EXTERNAL_IP towards trunks behind NAT
         command: >-
-            rtpengine --foreground --log-stderr --table=-1 --listen-ng=127.0.0.1:22222
+            rtpengine --foreground --log-stderr --log-level-control=5 --table=-1 --listen-ng=127.0.0.1:22222
             --interface=lan/${PUBLIC_IP:?set PUBLIC_IP in .env}
             --interface=wan/${PUBLIC_IP}!${EXTERNAL_IP:-${PUBLIC_IP}}
             --port-min=49000 --port-max=49999
@@ -47,11 +56,6 @@ services:
             - POSTGRES_PASSWORD=${DB_PASSWORD:?set DB_PASSWORD in .env}
             - PUBLIC_IP=${PUBLIC_IP:-}
             - SIP_REALM=${SIP_REALM:-kamailio}
-        healthcheck:
-            test: ["CMD-SHELL", "pg_isready -U kamailio -d kamailio"]
-            interval: 5s
-            timeout: 3s
-            retries: 10
 
     kamailio:
         image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/kamailio:${IMAGE_TAG:-latest}
@@ -67,7 +71,7 @@ services:
             postgres:
                 condition: service_healthy
             rtpengine:
-                condition: service_started
+                condition: service_healthy
             # admin writes the TLS certificate before it reports healthy
             admin:
                 condition: service_healthy
