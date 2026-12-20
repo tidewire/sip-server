@@ -108,6 +108,7 @@ Settings (table `settings`) are rows of `key`, `format` (`text`, `number`, `bool
   * `1`: the last registration wins, older devices of the user are removed and no longer receive calls
   * `N > 1`: up to N devices stay registered and all of them ring in parallel; a new device beyond N replaces the oldest registration
 * Device type: a registration whose User-Agent contains `Desk_Phone_IP` is a `Unify` phone, all others are `Generic`. The type is kept per registered device and recorded in `subscriber.device_type` (type of the last registration).
+* Registration times (unix time, NULL = never), shown read-only in admin: kamailio writes `subscriber.reg_last` (last successful REGISTER of any device of the user) and `subscriber.reg_expires` (when the last of its registrations expires, NULL after the last unregistration). For trunks with `register = true`, admin copies the state of kamailio's trunk registrations (`uac.reg_dump`, every 10 s) to `trunk.reg_last` and `trunk.reg_expires`; `reg_last` is the time admin saw the new registration, up to 10 s late. A `reg_expires` in the past means: not registered.
   * Call messages sent to a Unify phone (INVITE, 180, 183, 200, re-INVITE, UPDATE, ACK, BYE, ...) get `X-Siemens-Call-Type: ST-secure` when the SDP carries secure media (SDES `a=crypto`, DTLS `a=fingerprint`, ZRTP `a=zrtp-hash`, MIKEY, `RTP/SAVP(F)`), otherwise `ST-insecure`. An existing `X-Siemens-Call-Type` header is left unchanged.
 * Every user has one fixed trunk for outgoing calls (`subscriber.trunk_id`, set with `kam_user_trunk`). There is no fallback: a user without a trunk, or whose trunk is disabled, cannot call out (403, announcement "no trunk").
 * Groups are rows of table `groups` (`id`, `name`, `trunk_id`). A user belongs to the groups listed in `subscriber.groups` (array of `groups.id`, unknown ids are rejected, a deleted group is removed from all users). `groups.trunk_id` is the trunk whose incoming calls ring the group, see [Incoming calls](#incoming-calls).
@@ -237,7 +238,8 @@ Where to change it:
 
 ## Admin web UI
 Service `admin` (Go, [tidewire/admin](https://github.com/tidewire/admin)) serves a web UI on `http://<host>:8080` (`ADMIN_LISTEN`):
-* spreadsheet-like editor for all tables of the database: edit cells in place, add/delete rows, booleans as checkbox, foreign keys as dropdown. Changes are highlighted and written in one transaction on **Save** (Ctrl+S), a failing constraint writes nothing.
+* cards for subscriber, trunk, groups and settings with an overlay to add, edit and delete a row; registration times are shown read-only
+* in expert mode a spreadsheet-like editor for all tables of the database: edit cells in place, add/delete rows, booleans as checkbox, foreign keys as dropdown. Changes are highlighted and written in one transaction on **Save** (Ctrl+S), a failing constraint writes nothing.
 * **Reload registrations** (`uac.reg_reload`), **Restart kamailio** and an RPC console (e.g. `uac.reg_dump`, `ul.dump`)
 
 It talks to kamailio through the jsonrpcs socket in the shared volume `kamailio-run`. Restart terminates kamailio via RPC (`core.kill`), the restart policy of the container starts it again. Optionally mount `/var/run/docker.sock` into `admin` (see `docker-compose.yml`) to restart through the docker API and show the container state; this gives the admin container root access to the host.
