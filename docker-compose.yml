@@ -27,7 +27,8 @@ services:
             - no-new-privileges:true
         network_mode: "host"
         restart: unless-stopped
-        # ng control on 127.0.0.1:22222 (kamailio), RTP on 49000-49999
+        # ng control on 127.0.0.1:22222 (kamailio, and admin for the media
+        # counters of the live dashboard), RTP on 49000-49999
         # interface "lan": PUBLIC_IP towards phones and LAN trunks
         # interface "wan": same local address, advertises EXTERNAL_IP towards trunks behind NAT
         command: >-
