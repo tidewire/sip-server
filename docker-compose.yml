@@ -8,11 +8,23 @@ name: sip-server
 #   admin      database reachable and TLS certificate of kamailio written
 # Health orders the start (depends_on: service_healthy); docker does not
 # restart an unhealthy container.
+#
+# Hardening: the images are built on Arch Linux (glibc, OpenSSL 4.1) and run
+# as non-root users (kamailio and admin 10060, rtpengine 10061, media 10062,
+# postgres 10063); kamailio, rtpengine, media and admin are distroless (no
+# shell). All services drop every capability and cannot gain privileges;
+# rtpengine, kamailio and admin also have a read-only root file system.
 
 services:
     rtpengine:
         image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/rtpengine:${IMAGE_TAG:-latest}
         container_name: rtpengine
+        read_only: true
+        tmpfs:
+            - /tmp
+        cap_drop: [ALL]
+        security_opt:
+            - no-new-privileges:true
         network_mode: "host"
         restart: unless-stopped
         # ng control on 127.0.0.1:22222 (kamailio), RTP on 49000-49999
@@ -27,6 +39,9 @@ services:
     media:
         image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/media:${IMAGE_TAG:-latest}
         container_name: media
+        cap_drop: [ALL]
+        security_opt:
+            - no-new-privileges:true
         network_mode: "host"
         restart: unless-stopped
         # asterisk: announcements, voicemail and the *43 echo test, SIP on
@@ -45,6 +60,9 @@ services:
     postgres:
         image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/postgres:${IMAGE_TAG:-latest}
         container_name: postgres
+        cap_drop: [ALL]
+        security_opt:
+            - no-new-privileges:true
         restart: unless-stopped
         ports:
             - "127.0.0.1:5432:5432"
@@ -60,6 +78,12 @@ services:
     kamailio:
         image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/kamailio:${IMAGE_TAG:-latest}
         container_name: kamailio
+        read_only: true
+        tmpfs:
+            - /tmp
+        cap_drop: [ALL]
+        security_opt:
+            - no-new-privileges:true
         volumes:
             # RPC sockets, shared with the admin UI
             - kamailio-run:/var/run/kamailio
@@ -84,6 +108,12 @@ services:
     admin:
         image: ${IMAGE_REGISTRY:-ghcr.io/tidewire}/admin:${IMAGE_TAG:-latest}
         container_name: admin
+        read_only: true
+        tmpfs:
+            - /tmp
+        cap_drop: [ALL]
+        security_opt:
+            - no-new-privileges:true
         network_mode: "host"
         restart: unless-stopped
         depends_on:
