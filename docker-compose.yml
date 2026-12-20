@@ -85,6 +85,8 @@ services:
         cap_drop: [ALL]
         security_opt:
             - no-new-privileges:true
+        # every SIP message is mirrored as HEPv3 (siptrace) to admin on
+        # 127.0.0.1:9060, the "Logging" page of admin
         volumes:
             # RPC sockets, shared with the admin UI
             - kamailio-run:/var/run/kamailio
@@ -134,6 +136,9 @@ services:
             - ADMIN_LISTEN=${ADMIN_LISTEN:-0.0.0.0:8080}
             - KAMAILIO_CONTAINER=kamailio
             - KAMAILIO_TLS_PEM=/tls/kamailio.pem
+            # HEPv3 mirror of kamailio for the SIP message log (Logging page),
+            # empty switches it off
+            - SIPLOG_HEP=${SIPLOG_HEP:-127.0.0.1:9060}
             - DBURL=postgres://kamailio:${DB_PASSWORD:?set DB_PASSWORD in .env}@127.0.0.1:5432/kamailio
 
 volumes:

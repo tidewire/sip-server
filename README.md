@@ -273,6 +273,7 @@ Where to change it:
 
 ## Admin web UI
 Service `admin` (Go, [tidewire/admin](https://github.com/tidewire/admin)) serves a web UI on `http://<host>:8080` (`ADMIN_LISTEN`):
+* **Logging**: live log of every SIP message kamailio sends or receives (siptrace mirrors them as HEPv3 to admin on `127.0.0.1:9060`, `SIPLOG_HEP`), the last 10 minutes kept in memory; a click shows the whole message
 * cards for subscribers, trunks, groups and settings with an overlay to add, edit and delete a row; registration times are shown read-only
 * in expert mode a spreadsheet-like editor for all tables of the database: edit cells in place, add/delete rows, booleans as checkbox, foreign keys as dropdown. Changes are highlighted and written in one transaction on **Save** (Ctrl+S), a failing constraint writes nothing.
 * **Reload registrations** (`uac.reg_reload`), **Restart kamailio** and an RPC console (e.g. `uac.reg_dump`, `ul.dump`)
