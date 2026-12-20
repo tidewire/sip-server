@@ -109,8 +109,8 @@ Settings (table `settings`) are rows of `key`, `format` (`text`, `number`, `bool
   * `N > 1`: up to N devices stay registered and all of them ring in parallel; a new device beyond N replaces the oldest registration
 * Device type: a registration whose User-Agent contains `Desk_Phone_IP` is a `Unify` phone, all others are `Generic`. The type is kept per registered device and recorded in `subscriber.device_type` (type of the last registration).
   * Call messages sent to a Unify phone (INVITE, 180, 183, 200, re-INVITE, UPDATE, ACK, BYE, ...) get `X-Siemens-Call-Type: ST-secure` when the SDP carries secure media (SDES `a=crypto`, DTLS `a=fingerprint`, ZRTP `a=zrtp-hash`, MIKEY, `RTP/SAVP(F)`), otherwise `ST-insecure`. An existing `X-Siemens-Call-Type` header is left unchanged.
-* Every user gets a dedicated trunk for outgoing calls (`subscriber.trunk_id`, set with `kam_user_trunk`).
-* Optional fallback for users without a dedicated trunk: groups are rows of table `groups` (`id`, `name`), a user belongs to the groups listed in `subscriber.groups` (array of `groups.id`, unknown ids are rejected, a deleted group is removed from all users), trunks are assigned to groups (`group_trunk`, lowest `priority` wins).
+* Every user has one fixed trunk for outgoing calls (`subscriber.trunk_id`, set with `kam_user_trunk`). There is no fallback: a user without a trunk, or whose trunk is disabled, cannot call out (403, announcement "no trunk").
+* Groups are rows of table `groups` (`id`, `name`, `trunk_id`). A user belongs to the groups listed in `subscriber.groups` (array of `groups.id`, unknown ids are rejected, a deleted group is removed from all users). `groups.trunk_id` is the trunk whose incoming calls ring the group, see [Incoming calls](#incoming-calls).
 * Dialled numbers are handled in this order:
   1. the voicemail number (setting `voicemail_number`) (default `*86`): own voicemail box, see [Voicemail and announcements](#voicemail-and-announcements)
   2. feature codes starting with `*` or `#`, never sent to a trunk:
@@ -141,29 +141,31 @@ SELECT kam_add_user('1001', '+4930111111', 'secret');
 INSERT INTO trunk (name, domain, proxy, auth_username, auth_password, register, strip, prefix)
 VALUES ('provider', 'sip.provider.example', NULL, '4930111111', 'trunk-secret', true, 1, '+49');
 
--- dedicated trunk of the user
+-- trunk of the user for outgoing calls
 SELECT kam_user_trunk('1001', 'provider');
 
 -- optional: allow 3 parallel registrations for this user (all devices ring)
 UPDATE subscriber SET max_contacts = 3 WHERE username = '1001';
 
--- optional group fallback
+-- groups of the user (group is created if missing)
 SELECT kam_user_to_group('1001', 'office');
 -- or set all groups of a user by id
 UPDATE subscriber SET groups = '{1,2}' WHERE username = '1001';
-SELECT kam_trunk_to_group('provider', 'office', 0);
 ```
 
 ### Incoming calls
-Incoming calls of a trunk ring all registered members of its inbound group in parallel.
+Incoming calls of a trunk ring all registered members of the groups assigned to the trunk (`groups.trunk_id`) in parallel.
 
-* An INVITE without credentials is accepted as trunk call when its source address is in `trunk.inbound_src` (list of networks). Everything else must authenticate as a user.
+* An INVITE without credentials is accepted as trunk call when its source address is in `trunk.inbound_src` (list of networks) and at least one group is assigned to the trunk. Everything else must authenticate as a user.
 * If several trunks match, the one whose `auth_username` equals the called user wins (registered trunks call `sip:<auth_username>@kamailio`).
-* All members of `trunk.inbound_group_id` ring for `trunk.ring_timeout` seconds (default 60). Nobody answers or nobody registered: `480 Temporarily Unavailable` to the trunk (Q.850 cause 19 / 20).
+* A group has at most one trunk, a trunk can serve several groups: the members of all of them ring (each user once) for `trunk.ring_timeout` seconds (default 60). Nobody answers or nobody registered: `480 Temporarily Unavailable` to the trunk (Q.850 cause 19 / 20).
+* Since the change from `group_trunk` / `trunk.inbound_group_id` to `groups.trunk_id` there is no migration: an existing database has to be recreated.
 
 ```sql
--- ring group 'office' for calls from the trunk, accepted from 192.168.0.1 only
-SELECT kam_trunk_inbound('provider', 'office', '{192.168.0.1/32}');
+-- calls from the trunk are accepted from 192.168.0.1 only
+SELECT kam_trunk_inbound('provider', '{192.168.0.1/32}');
+-- they ring group 'office' (group is created if missing, NULL as trunk removes the assignment)
+SELECT kam_group_trunk('office', 'provider');
 SELECT kam_user_to_group('1001', 'office');
 SELECT kam_user_to_group('1002', 'office');
 -- optional: ring time in seconds
