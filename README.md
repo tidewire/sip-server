@@ -107,6 +107,8 @@ Internal calls use direct media between the phones. Trunk calls are relayed by r
 * `lan`: advertises `PUBLIC_IP`, used towards phones and LAN trunks
 * `wan`: advertises `EXTERNAL_IP`, used towards trunks on the internet
 
+SRTP on trunk calls: by default the trunk gets plain RTP and rtpengine does SRTP towards the phone, if the phone offers it (outgoing calls; incoming calls use what the trunk offers). Set `trunks.srtp = true` for a trunk that wants SRTP: the offer of the phone is then passed on to it.
+
 Active calls: `docker compose exec kamailio kamcmd rtpengine.show all`
 
 ## Users, groups and trunks
@@ -122,7 +124,7 @@ Settings (table `settings`) are rows of `key`, `format` (`text`, `number`, `bool
   * `N > 1`: up to N devices stay registered and all of them ring in parallel; a new device beyond N replaces the oldest registration
 * Device type: a registration whose User-Agent contains `Desk_Phone_IP` is a `Unify` phone, all others are `Generic`. The type is kept per registered device and recorded in `subscribers.device_type` (type of the last registration).
 * Registration times (unix time, NULL = never), shown read-only in admin: kamailio writes `subscribers.reg_last` (last successful REGISTER of any device of the user) and `subscribers.reg_expires` (when the last of its registrations expires, NULL after the last unregistration). For trunks with `register = true`, admin copies the state of kamailio's trunk registrations (`uac.reg_dump`, every 10 s) to `trunks.reg_last` and `trunks.reg_expires`; `reg_last` is the time admin saw the new registration, up to 10 s late. A `reg_expires` in the past means: not registered.
-  * Call messages sent to a Unify phone (INVITE, 180, 183, 200, re-INVITE, UPDATE, ACK, BYE, ...) get `X-Siemens-Call-Type: ST-secure` when the SDP carries secure media (SDES `a=crypto`, DTLS `a=fingerprint`, ZRTP `a=zrtp-hash`, MIKEY, `RTP/SAVP(F)`), otherwise `ST-insecure`. An existing `X-Siemens-Call-Type` header is left unchanged.
+  * Call messages sent to a Unify phone (INVITE, 180, 183, 200, re-INVITE, UPDATE, ACK, BYE, ...) get `X-Siemens-Call-Type: ST-secure` when the SDP carries secure media (SDES `a=crypto`, DTLS `a=fingerprint`, ZRTP `a=zrtp-hash`, MIKEY, `RTP/SAVP(F)`), otherwise `ST-insecure`. A refused media line (port 0) does not count. It describes the leg of the phone: trunk calls with SRTP between phone and rtpengine are `ST-secure`, also when the trunk side is plain RTP. An existing `X-Siemens-Call-Type` header is left unchanged.
 * Every user has one fixed trunk for outgoing calls (`subscribers.trunk_id`, set with `kam_user_trunk`). There is no fallback: a user without a trunk, or whose trunk is disabled, cannot call out (403, announcement "no trunk").
 * Groups are rows of table `groups` (`id`, `name`, `trunk_id`). A user belongs to the groups listed in `subscribers.groups` (array of `groups.id`, unknown ids are rejected, a deleted group is removed from all users). `groups.trunk_id` is the trunk whose incoming calls ring the group, see [Incoming calls](#incoming-calls).
 * Dialled numbers are handled in this order:
@@ -141,7 +143,7 @@ Settings (table `settings`) are rows of `key`, `format` (`text`, `number`, `bool
   * registration + digest: `register = true` with `auth_username` / `auth_password`
   * digest on INVITE only: `register = false` with `auth_username` / `auth_password`
   * IP based: no credentials, set `from_user` for the caller ID
-* Trunk options: `send_pai` (send P-Asserted-Identity, default true), `lan` (trunk is on the LAN: kamailio uses its LAN address `PUBLIC_IP` instead of `EXTERNAL_IP` in Contact, Record-Route, SDP and registration)
+* Trunk options: `send_pai` (send P-Asserted-Identity, default true), `lan` (trunk is on the LAN: kamailio uses its LAN address `PUBLIC_IP` instead of `EXTERNAL_IP` in Contact, Record-Route, SDP and registration), `srtp` (default false: the trunk always gets plain RTP, see [Media relay](#media-relay-rtpengine))
 * Keepalive, see [Keepalive](#keepalive): `keepalive_mode` and `keepalive_interval` per user (all its registered devices) and per trunk
 
 ### Keepalive
