@@ -38,6 +38,27 @@ openssl pkcs12 -export -in certs/kamailio.pem -passout pass: | base64 | tr -d '\
 
 Paste the output as value of `tls_certificate` in admin (table `settings`), save and restart kamailio. A `compose.override.yml` that mounts `certs/kamailio.pem` into kamailio (earlier versions) is obsolete: remove it after the import.
 
+### Post-quantum readiness
+The key exchange of TLS and DTLS can be hybrid (X25519MLKEM768, [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024)): recorded traffic then stays secret even if a quantum computer breaks the classical part later. Two settings in admin (table `settings`) control it:
+
+| Setting | Applies to | A change is used |
+|---|---|---|
+| `tls_pqc` | SIP over TLS of kamailio (5061), phones and TLS trunks | after a kamailio restart |
+| `dtls_pqc` | DTLS-SRTP of rtpengine (trunk calls) and media (voicemail, announcements, `*43`) | by the next call |
+
+Values: `prefer` (default: hybrid when the other side supports it, otherwise classical), `require` (hybrid only: devices without ML-KEM and TLS / DTLS 1.3 cannot register or have no audio) and `off` (classical only).
+
+* **SDES** has no key exchange of its own: the SRTP key is sent in the SIP message and is as safe as every SIP connection on the way. Use it only over TLS; on UDP/TCP 5060 it is readable by anyone on the path. The SIP message log of admin hides the keys.
+* **Internal calls** use direct media: DTLS-SRTP is negotiated between the phones, `dtls_pqc` has no effect.
+* **Certificates** stay classical (RSA / ECDSA). They matter only during the handshake, so recorded traffic is not at risk.
+* Check a connection: `docker compose exec kamailio kamcmd tls.list` (field `group`), DTLS calls in `docker compose logs rtpengine` ("DTLS-SRTP successfully negotiated using ... key exchange ..."), or `openssl s_client -connect <host>:5061` with OpenSSL 3.5 or later.
+
+An existing database needs the two rows once (without them `prefer` is used, but admin has no card to change it):
+
+```sql
+INSERT INTO settings (key, format, value) VALUES ('tls_pqc', 'text', 'prefer'), ('dtls_pqc', 'text', 'prefer') ON CONFLICT (key) DO NOTHING;
+```
+
 ## Requirements
 *  docker
 *  docker compose v2
@@ -116,7 +137,7 @@ Users and trunks live in a PostgreSQL database (service `postgres`). The schema 
 
 `docker compose exec -T postgres psql -U kamailio kamailio < ../postgres/migrations/009-media.sql`
 
-Settings (table `settings`) are rows of `key`, `format` (`text`, `number`, `boolean`, `pem`, `base64`, `pkcs12`) and `value`: `realm`, `lan_contact` (contact address of LAN trunk registrations), `max_contacts`, `voicemail_number`, `voicemail_timeout` and `tls_certificate`. Migration `010-settings-kv.sql` replaces the old one-row table and does not copy its values: pass `-v realm=... -v lan_contact=<PUBLIC_IP>:5060` and set the other settings again afterwards.
+Settings (table `settings`) are rows of `key`, `format` (`text`, `number`, `boolean`, `pem`, `base64`, `pkcs12`) and `value`: `realm`, `lan_contact` (contact address of LAN trunk registrations), `max_contacts`, `voicemail_number`, `voicemail_timeout`, `tls_certificate`, `tls_pqc` and `dtls_pqc` (see [Post-quantum readiness](#post-quantum-readiness)). Migration `010-settings-kv.sql` replaces the old one-row table and does not copy its values: pass `-v realm=... -v lan_contact=<PUBLIC_IP>:5060` and set the other settings again afterwards.
 
 * Only users in table `subscribers` can register or place calls (digest authentication, plain text `password`).
 * Parallel registrations per user: setting `max_contacts` (default 1), overridden per user by `subscribers.max_contacts` (NULL = global value). Read on every REGISTER, no reload needed.
@@ -220,7 +241,7 @@ See `examples/example-data.sql` in [tidewire/postgres](https://github.com/tidewi
 ## Voicemail and announcements
 Service `media` (Asterisk 22, [tidewire/media](https://github.com/tidewire/media)) plays announcements, hosts the voicemail boxes and runs the `*43` echo test. Only kamailio talks to it (SIP on `127.0.0.1:5080`), RTP flows directly between the phones and `PUBLIC_IP`:47000-47999. It reads the boxes from the database (views `vm_mailbox`, `ps_endpoints`, `ps_aors`), the messages are stored in the volume `sip-server_voicemail`.
 
-Media: Opus, G.722, A-law, µ-law and G.729 (in this order, Asterisk's order decides), as plain RTP or SRTP. Kamailio checks the phone's SDP and adds `X-Media-Crypto: sdes` (`a=crypto`, also optional SRTP on `RTP/AVP`) or `X-Media-Crypto: dtls` (`a=fingerprint` on `UDP/TLS/RTP/SAVP`). This header selects the Asterisk endpoint `kamailio-sdes` or `kamailio-dtls`, and Asterisk generates a self-signed DTLS certificate itself. ICE/WebRTC is not supported. The prompts are included as G.722, A-law, µ-law, G.729 and sln16 (16 kHz linear) files, so only Opus calls are transcoded: they are encoded from sln16 because there are no official Opus prompts. G.729 is pass-through only (no G.729 codec is built): announcements work, but voicemail needs one of the other codecs.
+Media: Opus, G.722, A-law, µ-law and G.729 (in this order, Asterisk's order decides), as plain RTP or SRTP. Kamailio checks the phone's SDP and adds `X-Media-Crypto: sdes` (`a=crypto`, also optional SRTP on `RTP/AVP`) or `X-Media-Crypto: dtls` (`a=fingerprint` on `UDP/TLS/RTP/SAVP`). With setting `dtls_pqc` = `off` or `require` it is `dtls-classic` or `dtls-pqc`. This header selects the Asterisk endpoint `kamailio-<value>`, and Asterisk generates a self-signed DTLS certificate itself. ICE/WebRTC is not supported. The prompts are included as G.722, A-law, µ-law, G.729 and sln16 (16 kHz linear) files, so only Opus calls are transcoded: they are encoded from sln16 because there are no official Opus prompts. G.729 is pass-through only (no G.729 codec is built): announcements work, but voicemail needs one of the other codecs.
 
 Voicemail: every user in `subscribers` has a box (context `default`, mailbox = `username`).
 * Internal calls go to the callee's voicemail when the callee is not registered (immediately), does not answer within setting `voicemail_timeout` seconds (default 20), or replies busy / declined (486, 600, 603: busy greeting). Read on every call, no reload needed.
