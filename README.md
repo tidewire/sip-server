@@ -246,6 +246,7 @@ Media: Opus, G.722, A-law, µ-law and G.729 (in this order, Asterisk's order dec
 Voicemail: every user in `subscribers` has a box (context `default`, mailbox = `username`).
 * Internal calls go to the callee's voicemail when the callee is not registered (immediately), does not answer within setting `voicemail_timeout` seconds (default 20), or replies busy / declined (486, 600, 603: busy greeting). Read on every call, no reload needed.
 * Dialling setting `voicemail_number` (default `*86`, can also be a plain number like `8000`) opens the caller's own box. It asks for the PIN `subscribers.vm_pin` (default `0000`); a PIN changed in the voicemail menu is written back to `subscribers.vm_pin`.
+* Messages shorter than 2 seconds are discarded (`minsecs` in `config/voicemail.conf` of media), e.g. when the caller hangs up at the beep.
 * Message waiting indication: asterisk sends `NOTIFY message-summary` for `sip:<user>@127.0.0.1`, kamailio forwards it to all registered devices of the user (unsolicited MWI). Phones that `SUBSCRIBE` to `message-summary` (to their own AoR or the voicemail number) get a subscription for their own box. Unsolicited MWI for users added while `media` is running starts after `docker compose exec media asterisk -rx "module reload res_pjsip_mwi.so"` (or a restart of `media`).
 * Incoming trunk calls do not go to voicemail (a trunk rings a group, see [Incoming calls](#incoming-calls)).
 
